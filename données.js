@@ -1,10 +1,27 @@
 /* MODE DUEL DE CARTES contre l'IA. Utilise donnees.js (POOL, ATT, MATRICE, LIB, SPEC, RARETES, POSTES...) */
-const SC=v=>v<=10?v*10:v;            // accepte les stats 1-10 (donnees.js) ou 0-100 (nouveau barème)
+let X10=true;                        // true : stats 1-10 (joueurs de test de donnees.js) ; false : stats sur 100 (joueurs.csv)
+const SC=v=>X10?v*10:v;
 const FAT=.12, ALEA=10, SHOW0=true;  // perte par point de fatigue ; hasard +/- ; stats visibles au départ
 const POSTURES={pl:'Plaquage',mo:'Mobilité',an:'Anticipation',co:'Contest'};
 const CONTRE={Percussion:'pl',Duel:'mo',Passe:'an',Conservation:'co',PiedTactique:'mo',PiedPression:'an'}; // posture qui contre chaque action
 const rnd=(a,b)=>a+Math.random()*(b-a), pick=l=>l[Math.floor(Math.random()*l.length)], $=id=>document.getElementById(id);
-const JOUEURS=()=>POOL; // à remplacer plus tard par les joueurs Supabase / Excel
+let BASE=null;
+const JOUEURS=()=>BASE||POOL;        // joueurs de joueurs.csv, sinon les 300 joueurs de test
+const norm=s=>(s||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().trim();
+const COLS={puissance:'pu',vitesse:'vi',technique:'te','jeu au pied':'pi',plaquage:'pl',mobilite:'mo',anticipation:'an',contest:'co',melee:'me','lancer en touche':'la',detente:'de','tir au but':'tb'};
+const SLOT={1:'pilier',2:'talonneur',3:'pilier',4:'deuxieme ligne',5:'deuxieme ligne',6:'troisieme ligne aile',7:'troisieme ligne aile',8:'troisieme ligne centre',9:'demi de melee',10:"demi d'ouverture",11:'ailier',12:'centre',13:'centre',14:'ailier',15:'arriere'};
+const fit=(j,n)=>j.p?j.p===SLOT[n]:j.num===n; // joueur adapté au poste n
+function lire(txt){ // colonnes repérées par leur nom ; séparateur tabulation, ; ou ,
+  const L=txt.replace(/^\uFEFF/,'').split(/\r?\n/).filter(x=>x.trim());if(!L.length)return[];
+  const sep=['\t',';',','].sort((a,b)=>L[0].split(b).length-L[0].split(a).length)[0];
+  const H=L[0].split(sep).map(norm),ix=n=>H.indexOf(n);
+  return L.slice(1).map((l,i)=>{const c=l.split(sep),st={};
+    for(const h in COLS){const v=parseFloat(c[ix(h)]);if(isNaN(v))return null;st[COLS[h]]=v} // ignore les lignes sans stats
+    const pr=norm(c[ix('profil')]),rar=pr.includes('elite')?'legendaire':pr.startsWith('international')?'epique':pr.startsWith('premiere')?'rare':'commun';
+    return{id:c[ix('id')]||'x'+i,nom:c[ix('nom')],poste:c[ix('poste')],p:norm(c[ix('poste')]),st,sp:c[ix('specialite')]||'',rar,note:c[ix('note globale')]||'',club:c[ix('club actuel')]||'',num:0,f:0}}).filter(Boolean);
+}
+function appliquer(l){BASE=l.length?l:null;X10=!BASE}
+function charger(f){if(f)f.text().then(t=>{appliquer(lire(t));setup()})}
 let G=null, sel=null, SHOW=SHOW0;
 
 /* ---------- calculs ---------- */
@@ -30,13 +47,15 @@ function iaDefend(aC){ // l'IA voit la carte, pas l'action : elle devine l'actio
 
 /* ---------- déroulement ---------- */
 function setup(){
-  const sels=POSTES.map(([n,p])=>`<label>${n} · ${p}<br><select id="s${n}">${JOUEURS().filter(j=>j.num===n).map(j=>`<option value="${j.id}">${j.nom} (${RARETES[j.rar].n})</option>`).join('')}</select></label>`).join('');
-  $('app').innerHTML=`<h1>Rugby Cards · Duel</h1><div class="pn"><h2>Compose ton XV de départ</h2><div class="row">${sels}</div><p class="row"><button class="sec" onclick="alea()">Tirage aléatoire</button><button onclick="lancer()">Lancer le match</button></p></div>`;
+  const sels=POSTES.map(([n,p])=>`<label>${n} · ${p}<br><select id="s${n}">${JOUEURS().filter(j=>fit(j,n)).map(j=>`<option value="${j.id}">${j.nom} (${j.note||RARETES[j.rar].n})</option>`).join('')}</select></label>`).join('');
+  $('app').innerHTML=`<h1>Rugby Cards · Duel</h1><div class="pn"><h2>Compose ton XV de départ</h2><p>${BASE?BASE.length+" joueurs chargés depuis joueurs.csv":"Joueurs de test (joueurs.csv introuvable)"} · <label>autre fichier : <input type="file" onchange="charger(this.files[0])"></label></p><div class="row">${sels}</div><p class="row"><button class="sec" onclick="alea()">Tirage aléatoire</button><button onclick="lancer()">Lancer le match</button></p></div>`;alea();
 }
-function alea(){POSTES.forEach(([n])=>{const s=$('s'+n);s.selectedIndex=Math.floor(Math.random()*s.options.length)})}
+function alea(){const u=new Set();POSTES.forEach(([n])=>{const s=$('s'+n),o=[...s.options].filter(x=>!u.has(x.value));s.value=pick(o.length?o:[...s.options]).value;u.add(s.value)})}
 function lancer(){
-  const me=POSTES.map(([n])=>mk(JOUEURS().find(j=>j.id===$('s'+n).value)));
-  const ia=POSTES.map(([n])=>mk(pick(JOUEURS().filter(j=>j.num===n))));
+  const ids=POSTES.map(([n])=>$('s'+n).value);
+  if(new Set(ids).size<15)return alert("Un même joueur est choisi deux fois : change un des doublons.");
+  const me=ids.map(id=>mk(JOUEURS().find(j=>j.id===id))),pris=new Set();
+  const ia=POSTES.map(([n])=>{const l=JOUEURS().filter(j=>fit(j,n)&&!pris.has(j.id)),j=pick(l.length?l:JOUEURS());pris.add(j.id);return mk(j)});
   G={me,ia,score:[0,0],tour:1,pos:50,poss:'me',last:"Coup d'envoi : tu as le ballon au milieu du terrain.",mt:0};
   debut();
 }
@@ -81,7 +100,7 @@ function fin(){
 /* ---------- affichage ---------- */
 function carte(c,o={}){
   const st=SHOW?`<small>${['pu','vi','te','pi','pl','mo','an','co'].map(k=>k+' '+Math.round(SC(c.st[k]))).join(' ')}</small>`:'';
-  return `<div class="card${o.sel?' sel':''}${o.click?'':' fixe'}" style="--c:${RARETES[c.rar].c}" ${o.click?`tabindex="0" onclick="choisir('${c.id}')" onkeydown="if(event.key==='Enter')choisir('${c.id}')"`:''}><b>${c.nom}</b><small>${c.num} · ${c.poste}</small><small>${c.sp}</small>${st}<div class="fat"><i style="width:${c.f/3*100}%"></i></div></div>`;
+  return `<div class="card${o.sel?' sel':''}${o.click?'':' fixe'}" style="--c:${RARETES[c.rar].c}" ${o.click?`tabindex="0" onclick="choisir('${c.id}')" onkeydown="if(event.key==='Enter')choisir('${c.id}')"`:''}><b>${c.nom}</b><small>${c.poste}${c.club?' · '+c.club:''}</small><small>${c.sp}</small>${st}<div class="fat"><i style="width:${c.f/3*100}%"></i></div></div>`;
 }
 function render(){
   const me=G.poss==='me',dist=Math.round(me?100-G.pos:G.pos),mt=G.tour>PAR_MI_TEMPS?2:1,n=G.tour-(mt-1)*PAR_MI_TEMPS;
@@ -96,4 +115,4 @@ function render(){
   <div class="pn"><div class="row" style="justify-content:space-between"><h2>Ton effectif (la fatigue baisse les stats)</h2><button class="sec" onclick="SHOW=!SHOW;render()">${SHOW?"Masquer":"Afficher"} les stats</button></div>
   <div class="hand">${G.me.map(c=>carte(c,{click:1,sel:c===sel})).join('')}</div></div>`;
 }
-setup();
+fetch('joueurs.csv').then(r=>r.ok?r.text():Promise.reject()).then(t=>appliquer(lire(t))).catch(()=>{}).finally(setup);
