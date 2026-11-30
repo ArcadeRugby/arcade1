@@ -35,10 +35,19 @@ select{background:#0d1c14;color:var(--ligne);border:1px solid #2c5a47;border-rad
 .res{border-left:4px solid var(--or);padding-left:10px;font-size:16px}
 @media(max-width:560px){.duel{grid-template-columns:1fr}.duel .vs{padding:0}}
 </style>
+<script>
+function erreur(m){var a=document.getElementById('app');(a||document.body).insertAdjacentHTML('beforeend','<div class="pn" style="border-color:#d9482b">Erreur : '+m+'</div>')}
+window.onerror=function(m,s,l){erreur(m+' ('+String(s).split('/').pop()+' ligne '+l+')')};
+window.addEventListener('unhandledrejection',function(e){erreur(e.reason&&e.reason.message||e.reason)});
+</script>
 </head>
 <body>
 <div id="app"></div>
 <script src="donnees.js"></script>
 <script src="duel.js"></script>
+<script>
+if(typeof POOL==='undefined')erreur('donnees.js est introuvable : mets-le dans le même dossier que index.html.');
+if(typeof setup==='undefined')erreur('duel.js ne se charge pas : vérifie son nom et son dossier.');
+</script>
 </body>
 </html>
